@@ -75,6 +75,7 @@ get_labels() {
     echo "$issue_id" | grep -q "^BUSINESS-" && labels="$labels,business-logic"
     echo "$issue_id" | grep -q "^ADDITIONAL-" && labels="$labels,additional"
     echo "$issue_id" | grep -q "^INTEGRATION-" && labels="$labels,integration"
+    echo "$issue_id" | grep -q "^BETA-" && labels="$labels,beta-deploy"
     
     echo "$labels" | sed 's/^,//' | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//'
 }
@@ -144,6 +145,8 @@ def get_labels(risk, priority, issue_id):
         labels.append("additional")
     elif issue_id.startswith("INTEGRATION-"):
         labels.append("integration")
+    elif issue_id.startswith("BETA-"):
+        labels.append("beta-deploy")
     
     return sorted(set(labels))
 
@@ -159,6 +162,8 @@ def get_category_from_issue_id(issue_id):
         return "Additional"
     elif issue_id.startswith("INTEGRATION-"):
         return "Integration"
+    elif issue_id.startswith("BETA-"):
+        return "Beta Deployment"
     return "General"
 
 def get_use_case_from_section(content, issue_start_pos):
@@ -303,7 +308,8 @@ def parse_issues():
                 "frontend": "7057ff",
                 "business-logic": "c5def5",
                 "additional": "f9d0c4",
-                "integration": "d4c5f9"
+                "integration": "d4c5f9",
+                "beta-deploy": "f9d0c4"
             }
             
             for label in labels:
