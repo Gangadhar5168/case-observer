@@ -16,8 +16,11 @@ import ro.signsofter.caseobserver.external.dto.caseResponse.CaseDetailsDto;
 import ro.signsofter.caseobserver.repository.CourtCaseRepository;
 import ro.signsofter.caseobserver.repository.NotificationSettingsRepository;
 import ro.signsofter.caseobserver.repository.UserCaseRepository;
-import ro.signsofter.caseobserver.service.CaseChangeDetectorService;
+import ro.signsofter.caseobserver.entity.Hearing;
+import ro.signsofter.caseobserver.external.dto.caseResponse.HearingDto;
 import ro.signsofter.caseobserver.service.NotificationService;
+
+import java.time.LocalDateTime;
 
 import java.util.Collections;
 import java.util.Optional;
@@ -47,9 +50,6 @@ class MonitoringIntegrationTest {
     private PortalQueryService portalQueryService;
     
     @Mock
-    private CaseChangeDetectorService caseChangeDetectorService;
-    
-    @Mock
     private NotificationService notificationService;
 
     @InjectMocks
@@ -72,6 +72,7 @@ class MonitoringIntegrationTest {
         testCase.setStatus("Fond");
         testCase.setProceduralStage("Fond");
         testCase.setMonitoringEnabled(false);
+        testCase.setHearings(new java.util.ArrayList<>());
 
         // Setup test user
         testUser = new User();
@@ -120,7 +121,7 @@ class MonitoringIntegrationTest {
     }
 
     @Test
-    void testCompleteMonitoringWorkflow_DetectsChangesAndSendsNotification() throws PortalQueryException {
+    void testCompleteMonitoringWorkflow_DetectsHearingChangeAndSendsNotification() throws PortalQueryException {
         // STEP 1: Start monitoring the case
         when(courtCaseRepository.findById(1L)).thenReturn(Optional.of(testCase));
         when(notificationSettingsRepository.findByCourtCaseId(1L)).thenReturn(Optional.empty());
@@ -132,25 +133,21 @@ class MonitoringIntegrationTest {
         verify(courtCaseRepository).save(argThat(CourtCase::getMonitoringEnabled));
         verify(notificationSettingsRepository).save(any(NotificationSettings.class));
 
-        // STEP 2: Check for updates with detected changes
-        // Mock the dependencies for checkCaseForUpdates
+        // STEP 2: Check for updates with new hearing detected
+        // Case has no future hearings, portal has a new future hearing
+        testCase.setHearings(new java.util.ArrayList<>());
+        
+        LocalDateTime tomorrow = LocalDateTime.now().plusDays(1);
+        HearingDto newHearing = new HearingDto();
+        newHearing.setDate(tomorrow.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+        newHearing.setTime(tomorrow.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")));
+        updatedCaseData.setHearings(Collections.singletonList(newHearing));
+        
         when(courtCaseRepository.findById(1L)).thenReturn(Optional.of(testCase));
         when(notificationSettingsRepository.findByCourtCaseId(1L)).thenReturn(Optional.of(testSettings));
         when(userCaseRepository.findByCourtCaseId(1L)).thenReturn(Collections.singletonList(testUserCase));
         when(portalQueryService.fetchCaseDetails(testCase.getCaseNumber(), testCase.getCourtName()))
                 .thenReturn(updatedCaseData);
-
-        // Create realistic change detection result
-        CaseChangeDetectorService.CaseChanges changes = new CaseChangeDetectorService.CaseChanges();
-        changes.setHasChanges(true);
-        changes.setStatusChanged(true);
-        changes.setProceduralStageChanged(true);
-        changes.setOldStatus("Fond");
-        changes.setNewStatus("Procedura");
-        changes.setOldProceduralStage("Fond");
-        changes.setNewProceduralStage("Procedura");
-        
-        when(caseChangeDetectorService.detectChanges(testCase, updatedCaseData)).thenReturn(changes);
 
         // STEP 3: Check for updates
         caseMonitoringService.checkCaseForUpdates(1L);
@@ -160,13 +157,13 @@ class MonitoringIntegrationTest {
         verify(notificationSettingsRepository, atLeastOnce()).findByCourtCaseId(1L);
         verify(userCaseRepository).findByCourtCaseId(1L);
         verify(portalQueryService).fetchCaseDetails(anyString(), anyString());
-        verify(caseChangeDetectorService).detectChanges(testCase, updatedCaseData);
         
-        // Critical verification: notification was sent to the user
-        verify(notificationService).sendCaseChangeNotification(
+        // Critical verification: hearing date notification was sent to the user
+        verify(notificationService).sendHearingDateNotification(
             eq(testUser), 
             eq(testCase), 
-            eq(changes), 
+            any(LocalDateTime.class), // new hearing date
+            isNull(), // previous hearing date (null for new hearing)
             eq(testSettings)
         );
         
@@ -175,29 +172,35 @@ class MonitoringIntegrationTest {
     }
 
     @Test
-    void testMonitoringWorkflow_NoChanges_NoNotification() throws PortalQueryException {
+    void testMonitoringWorkflow_NoHearingChanges_NoNotification() throws PortalQueryException {
         // Start monitoring
         when(courtCaseRepository.findById(1L)).thenReturn(Optional.of(testCase));
         when(notificationSettingsRepository.findByCourtCaseId(1L)).thenReturn(Optional.empty());
         
         caseMonitoringService.startMonitoringCase(1L, 60);
 
-        // Check for updates with no changes
+        // Check for updates with no hearing changes
+        // Case and portal have same future hearing
+        LocalDateTime tomorrow = LocalDateTime.now().plusDays(1);
+        Hearing existingHearing = new Hearing();
+        existingHearing.setHearingDate(tomorrow);
+        testCase.setHearings(new java.util.ArrayList<>(Collections.singletonList(existingHearing)));
+        
+        HearingDto sameHearing = new HearingDto();
+        sameHearing.setDate(tomorrow.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+        sameHearing.setTime(tomorrow.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")));
+        initialCaseData.setHearings(Collections.singletonList(sameHearing));
+        
         reset(notificationSettingsRepository);
         when(courtCaseRepository.findById(1L)).thenReturn(Optional.of(testCase));
         when(notificationSettingsRepository.findByCourtCaseId(1L)).thenReturn(Optional.of(testSettings));
         when(portalQueryService.fetchCaseDetails(anyString(), anyString())).thenReturn(initialCaseData);
-        
-        CaseChangeDetectorService.CaseChanges noChanges = new CaseChangeDetectorService.CaseChanges();
-        noChanges.setHasChanges(false);
-        
-        when(caseChangeDetectorService.detectChanges(testCase, initialCaseData)).thenReturn(noChanges);
 
         // Check for updates
         caseMonitoringService.checkCaseForUpdates(1L);
 
-        // Verify NO notification was sent
-        verify(notificationService, never()).sendCaseChangeNotification(any(), any(), any(), any());
+        // Verify NO notification was sent (no hearing change)
+        verify(notificationService, never()).sendHearingDateNotification(any(), any(), any(), any(), any());
         
         // But settings were still updated for next check
         verify(notificationSettingsRepository).save(testSettings);
@@ -205,28 +208,30 @@ class MonitoringIntegrationTest {
 
     @Test
     void testMonitoringWorkflow_UserPreferenceFiltering() throws PortalQueryException {
-        // Setup: enable monitoring and user disabled status change notifications
+        // Setup: enable monitoring and user disabled hearing change notifications
         testCase.setMonitoringEnabled(true);
-        testSettings.setNotifyOnStatusChanges(false);
-        testSettings.setNotifyOnProceduralStageChanges(false);
+        testCase.setHearings(new java.util.ArrayList<>());
+        testSettings.setNotifyOnHearingChanges(false); // User disabled hearing notifications
+        
+        LocalDateTime tomorrow = LocalDateTime.now().plusDays(1);
+        HearingDto newHearing = new HearingDto();
+        newHearing.setDate(tomorrow.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+        newHearing.setTime(tomorrow.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")));
+        initialCaseData.setHearings(Collections.singletonList(newHearing));
         
         when(courtCaseRepository.findById(1L)).thenReturn(Optional.of(testCase));
         when(notificationSettingsRepository.findByCourtCaseId(1L)).thenReturn(Optional.of(testSettings));
+        when(userCaseRepository.findByCourtCaseId(1L)).thenReturn(Collections.singletonList(testUserCase));
         when(portalQueryService.fetchCaseDetails(anyString(), anyString())).thenReturn(initialCaseData);
-        
-        CaseChangeDetectorService.CaseChanges changes = new CaseChangeDetectorService.CaseChanges();
-        changes.setHasChanges(false);
-        
-        when(caseChangeDetectorService.detectChanges(testCase, initialCaseData)).thenReturn(changes);
 
         caseMonitoringService.checkCaseForUpdates(1L);
 
-        // Since user disabled status notifications, NO notification should be sent
-        verify(notificationService, never()).sendCaseChangeNotification(any(), any(), any(), any());
-        // But the case was still checked
+        // Since user disabled hearing notifications, NO notification should be sent
+        verify(notificationService, never()).sendHearingDateNotification(any(), any(), any(), any(), any());
+        // But the case was still checked and updated
         verify(courtCaseRepository).findById(1L);
         verify(notificationSettingsRepository).findByCourtCaseId(1L);
         verify(portalQueryService).fetchCaseDetails(anyString(), anyString());
-        verify(caseChangeDetectorService).detectChanges(testCase, initialCaseData);
+        verify(courtCaseRepository).save(testCase); // Case should still be updated
     }
 }

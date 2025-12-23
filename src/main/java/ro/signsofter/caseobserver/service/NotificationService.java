@@ -4,13 +4,22 @@ import ro.signsofter.caseobserver.entity.CourtCase;
 import ro.signsofter.caseobserver.entity.Notification;
 import ro.signsofter.caseobserver.entity.NotificationSettings;
 import ro.signsofter.caseobserver.entity.User;
-import ro.signsofter.caseobserver.service.CaseChangeDetectorService.CaseChanges;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface NotificationService {
     
-    void sendCaseChangeNotification(User user, CourtCase courtCase, CaseChanges changes, NotificationSettings settings);
+    /**
+     * Sends a notification about a new or changed next hearing date.
+     * 
+     * @param user The user to notify
+     * @param courtCase The case with the hearing
+     * @param nextHearingDate The new next hearing date (can be null if no upcoming hearing)
+     * @param previousHearingDate The previous next hearing date (can be null)
+     * @param settings Notification settings for the case
+     */
+    void sendHearingDateNotification(User user, CourtCase courtCase, LocalDateTime nextHearingDate, LocalDateTime previousHearingDate, NotificationSettings settings);
     
     void sendEmailNotification(User user, CourtCase courtCase, String subject, String message);
     
@@ -21,8 +30,4 @@ public interface NotificationService {
     List<Notification> getNotificationsForCase(Long caseId);
     
     void markNotificationAsRead(Long notificationId);
-    
-    String generateNotificationMessage(CourtCase courtCase, CaseChanges changes);
-    
-    String generateNotificationSubject(CourtCase courtCase, CaseChanges changes);
 }

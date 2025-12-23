@@ -1,5 +1,7 @@
 package ro.signsofter.caseobserver.service.impl;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ro.signsofter.caseobserver.entity.CourtCase;
@@ -7,7 +9,7 @@ import ro.signsofter.caseobserver.entity.Notification;
 import ro.signsofter.caseobserver.entity.NotificationSettings;
 import ro.signsofter.caseobserver.entity.User;
 import ro.signsofter.caseobserver.repository.NotificationRepository;
-import ro.signsofter.caseobserver.service.CaseChangeDetectorService.CaseChanges;
+import ro.signsofter.caseobserver.service.EmailService;
 import ro.signsofter.caseobserver.service.NotificationService;
 
 import java.time.LocalDateTime;
@@ -18,17 +20,24 @@ import java.util.Optional;
 @Service
 public class NotificationServiceImpl implements NotificationService {
 
+    private static final Logger log = LoggerFactory.getLogger(NotificationServiceImpl.class);
+
     @Autowired
     private NotificationRepository notificationRepository;
+    
+    @Autowired
+    private EmailService emailService;
 
     @Override
-    public void sendCaseChangeNotification(User user, CourtCase courtCase, CaseChanges changes, NotificationSettings settings) {
-        if (!changes.hasAnyChanges()) {
-            return; // No changes to notify about
+    public void sendHearingDateNotification(User user, CourtCase courtCase, LocalDateTime nextHearingDate, LocalDateTime previousHearingDate, NotificationSettings settings) {
+        // Only send if email or SMS is enabled
+        if (!settings.getEmailEnabled() && !settings.getSmsEnabled()) {
+            log.debug("Email and SMS disabled for case {}, skipping notification", courtCase.getId());
+            return;
         }
 
-        String subject = generateNotificationSubject(courtCase, changes);
-        String message = generateNotificationMessage(courtCase, changes);
+        String subject = generateHearingDateSubject(courtCase, nextHearingDate, previousHearingDate);
+        String message = generateHearingDateMessage(courtCase, nextHearingDate, previousHearingDate);
 
         // Send email notification if enabled
         if (settings.getEmailEnabled()) {
@@ -48,21 +57,23 @@ public class NotificationServiceImpl implements NotificationService {
         notification.setSentAt(LocalDateTime.now());
         
         notificationRepository.save(notification);
+        log.info("Hearing date notification sent to user {} for case {}", user.getEmail(), courtCase.getCaseNumber());
     }
 
     @Override
     public void sendEmailNotification(User user, CourtCase courtCase, String subject, String message) {
-        // TODO: Implement actual email sending using email service provider
-        // For now, just log the email that would be sent
-        System.out.println("=== EMAIL NOTIFICATION ===");
-        System.out.println("To: " + user.getEmail());
-        System.out.println("Subject: " + subject);
-        System.out.println("Message: " + message);
-        System.out.println("========================");
-        
-        // In production, integrate with email service like SendGrid, AWS SES, etc.
-        // Example:
-        // emailService.sendEmail(user.getEmail(), subject, message);
+        try {
+            emailService.sendEmail(user.getEmail(), subject, message);
+            log.info("Email notification sent to {} for case {}", user.getEmail(), courtCase.getCaseNumber());
+        } catch (EmailService.EmailException e) {
+            log.error("Failed to send email notification to {} for case {}: {}", 
+                    user.getEmail(), courtCase.getCaseNumber(), e.getMessage(), e);
+            // Don't throw exception - notification is still saved to database
+            // This allows the system to continue functioning even if email fails
+        } catch (Exception e) {
+            log.error("Unexpected error sending email notification to {} for case {}: {}", 
+                    user.getEmail(), courtCase.getCaseNumber(), e.getMessage(), e);
+        }
     }
 
     @Override
@@ -99,74 +110,65 @@ public class NotificationServiceImpl implements NotificationService {
         }
     }
 
-    @Override
-    public String generateNotificationMessage(CourtCase courtCase, CaseChanges changes) {
+    /**
+     * Generates a simple, focused message about the next hearing date.
+     */
+    private String generateHearingDateMessage(CourtCase courtCase, LocalDateTime nextHearingDate, LocalDateTime previousHearingDate) {
         StringBuilder message = new StringBuilder();
         
-        message.append("Case Update Notification\n");
+        message.append("Next Hearing Date Update\n");
         message.append("========================\n\n");
         message.append("Case: ").append(courtCase.getCaseNumber()).append("\n");
-        message.append("Court: ").append(courtCase.getCourtName()).append("\n");
-        message.append("Date: ").append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))).append("\n\n");
-        
-        message.append("Changes detected:\n");
-        message.append("----------------\n");
-        
-        if (changes.isStatusChanged()) {
-            message.append("• Status changed from '").append(changes.getOldStatus()).append("' to '").append(changes.getNewStatus()).append("'\n");
+        if (courtCase.getImposedName() != null && !courtCase.getImposedName().isEmpty()) {
+            message.append("Case Name: ").append(courtCase.getImposedName()).append("\n");
         }
+        message.append("Court: ").append(courtCase.getCourtName()).append("\n\n");
         
-        if (changes.isProceduralStageChanged()) {
-            message.append("• Procedural stage changed from '").append(changes.getOldProceduralStage()).append("' to '").append(changes.getNewProceduralStage()).append("'\n");
-        }
-        
-        if (changes.isCategoryChanged()) {
-            message.append("• Category changed from '").append(changes.getOldCategory()).append("' to '").append(changes.getNewCategory()).append("'\n");
-        }
-        
-        if (changes.isSubjectChanged()) {
-            message.append("• Subject changed from '").append(changes.getOldSubject()).append("' to '").append(changes.getNewSubject()).append("'\n");
-        }
-        
-        if (changes.isDepartmentChanged()) {
-            message.append("• Department changed from '").append(changes.getOldDepartment()).append("' to '").append(changes.getNewDepartment()).append("'\n");
-        }
-        
-        if (changes.isHearingsChanged()) {
-            message.append("\nHearing Changes:\n");
-            for (CaseChanges.HearingChange hearingChange : changes.getHearingChanges()) {
-                message.append("• ").append(hearingChange.getType()).append(": ").append(hearingChange.getDescription()).append("\n");
+        if (nextHearingDate == null) {
+            message.append("⚠️ No upcoming hearing scheduled.\n");
+            if (previousHearingDate != null) {
+                message.append("Previous hearing date was: ")
+                       .append(formatDateTime(previousHearingDate))
+                       .append("\n");
+            }
+        } else {
+            message.append("📅 Next Hearing Date: ").append(formatDateTime(nextHearingDate)).append("\n");
+            
+            if (previousHearingDate != null && !previousHearingDate.equals(nextHearingDate)) {
+                message.append("Previous hearing date was: ").append(formatDateTime(previousHearingDate)).append("\n");
+                message.append("\nThe hearing date has been updated. Please update your calendar.\n");
+            } else if (previousHearingDate == null) {
+                message.append("\nA new hearing has been scheduled. Please add this to your calendar.\n");
             }
         }
         
-        if (changes.isPartiesChanged()) {
-            message.append("\nParty Changes:\n");
-            for (CaseChanges.PartyChange partyChange : changes.getPartyChanges()) {
-                message.append("• ").append(partyChange.getType()).append(": ").append(partyChange.getDescription()).append("\n");
-            }
-        }
-        
-        message.append("\nPlease log in to your Case Observer account to view full details.\n");
+        message.append("\n");
+        message.append("View full case details: [Your App URL]/cases/").append(courtCase.getId()).append("\n");
+        message.append("\n");
         message.append("This is an automated notification. Please do not reply to this email.");
         
         return message.toString();
     }
 
-    @Override
-    public String generateNotificationSubject(CourtCase courtCase, CaseChanges changes) {
-        StringBuilder subject = new StringBuilder();
-        subject.append("Case Update: ").append(courtCase.getCaseNumber());
-        
-        if (changes.isStatusChanged()) {
-            subject.append(" - Status Changed");
-        } else if (changes.isHearingsChanged()) {
-            subject.append(" - Hearing Updates");
-        } else if (changes.isPartiesChanged()) {
-            subject.append(" - Party Changes");
+    /**
+     * Generates a simple subject line for hearing date notifications.
+     */
+    private String generateHearingDateSubject(CourtCase courtCase, LocalDateTime nextHearingDate, LocalDateTime previousHearingDate) {
+        if (nextHearingDate == null) {
+            return String.format("Hearing Cancelled - Case %s", courtCase.getCaseNumber());
+        } else if (previousHearingDate == null) {
+            return String.format("New Hearing Scheduled - Case %s", courtCase.getCaseNumber());
+        } else if (!previousHearingDate.equals(nextHearingDate)) {
+            return String.format("Hearing Date Changed - Case %s", courtCase.getCaseNumber());
         } else {
-            subject.append(" - Case Updated");
+            return String.format("Hearing Reminder - Case %s", courtCase.getCaseNumber());
         }
-        
-        return subject.toString();
+    }
+    
+    private String formatDateTime(LocalDateTime dateTime) {
+        if (dateTime == null) {
+            return "N/A";
+        }
+        return dateTime.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy 'at' HH:mm"));
     }
 }

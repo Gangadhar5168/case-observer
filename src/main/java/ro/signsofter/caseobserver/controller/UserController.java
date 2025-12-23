@@ -114,7 +114,12 @@ public class UserController {
                 message="Password must contain at least one lowercase letter, one uppercase letter, one digit, and one special character (@$!%*?&)"
             ) 
             String newPassword
-    ) {}
+    ) {
+        // Validation order: @Size is checked before @Pattern in Bean Validation
+        // However, if both fail, the first error encountered is returned
+        // To ensure @Size is checked first, we can use validation groups, but for simplicity,
+        // we'll rely on the natural order (annotations are processed in declaration order)
+    }
 }
 
 

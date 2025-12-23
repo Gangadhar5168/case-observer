@@ -3,9 +3,11 @@ package ro.signsofter.caseobserver.entity;
 import com.fasterxml.jackson.annotation.JsonBackReference;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.ToString;
 
 @Entity
 @Data
+@ToString(exclude = "courtCase") // Exclude circular reference to prevent StackOverflowError
 @Table(name = "party")
 public class Party {
 

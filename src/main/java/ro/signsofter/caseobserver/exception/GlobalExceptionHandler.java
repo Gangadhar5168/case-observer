@@ -14,7 +14,19 @@ import java.util.Map;
 public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, String>> handleValidationExceptions(MethodArgumentNotValidException ex) {
-        String errorMessage = ex.getBindingResult().getAllErrors().get(0).getDefaultMessage();
+        // Prioritize @Size errors over @Pattern errors for better UX (length check before pattern check)
+        String errorMessage = ex.getBindingResult().getAllErrors().stream()
+                .filter(error -> error.getDefaultMessage() != null && 
+                        error.getDefaultMessage().contains("must be at least"))
+                .findFirst()
+                .map(error -> error.getDefaultMessage())
+                .orElseGet(() -> {
+                    // If no @Size error found, return the first error
+                    return ex.getBindingResult().getAllErrors().isEmpty() 
+                            ? "Validation failed" 
+                            : ex.getBindingResult().getAllErrors().get(0).getDefaultMessage();
+                });
+        
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
