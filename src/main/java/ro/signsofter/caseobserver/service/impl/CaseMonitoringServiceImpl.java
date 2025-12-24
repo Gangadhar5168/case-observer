@@ -3,10 +3,13 @@ package ro.signsofter.caseobserver.service.impl;
 import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
 import ro.signsofter.caseobserver.entity.CourtCase;
 import ro.signsofter.caseobserver.entity.Hearing;
 import ro.signsofter.caseobserver.entity.NotificationSettings;
@@ -47,30 +50,70 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
     @Override
     @Scheduled(fixedRate = 300000) // Run every 5 minutes
     public void checkAllMonitoredCases() {
-        log.info("Starting scheduled case monitoring check");
+        // Generate correlation ID for this monitoring cycle
+        String correlationId = UUID.randomUUID().toString();
+        MDC.put("correlationId", correlationId);
+        
+        long startTime = System.currentTimeMillis();
+        int casesChecked = 0;
+        int changesDetected = 0;
+        int notificationsSent = 0;
+        int errors = 0;
+        
+        log.info("Starting scheduled case monitoring check [correlationId={}]", correlationId);
         
         try {
             List<NotificationSettings> settingsToCheck = notificationSettingsRepository.findSettingsReadyForCheck(LocalDateTime.now());
             
-            log.debug("Found {} cases ready for monitoring check", settingsToCheck.size());
+            log.debug("Found {} cases ready for monitoring check [correlationId={}]", 
+                    settingsToCheck.size(), correlationId);
             
             for (NotificationSettings settings : settingsToCheck) {
                 try {
-                    checkCaseForUpdates(settings.getCourtCase().getId());
+                    casesChecked++;
+                    long caseStartTime = System.currentTimeMillis();
+                    
+                    boolean changeDetected = checkCaseForUpdates(settings.getCourtCase().getId());
+                    
+                    if (changeDetected) {
+                        changesDetected++;
+                        // Count users that would receive notifications
+                        List<UserCase> userCases = userCaseRepository.findByCourtCaseId(settings.getCourtCase().getId());
+                        int usersToNotify = (int) userCases.stream()
+                                .filter(uc -> settings.getNotifyOnHearingChanges())
+                                .count();
+                        notificationsSent += usersToNotify;
+                    }
+                    
+                    long caseDuration = System.currentTimeMillis() - caseStartTime;
+                    log.debug("Case {} check completed in {}ms [correlationId={}]", 
+                            settings.getCourtCase().getId(), caseDuration, correlationId);
+                            
                 } catch (Exception e) {
-                    log.error("Error checking case {}: {}", settings.getCourtCase().getId(), e.getMessage(), e);
+                    errors++;
+                    log.error("Error checking case {} [correlationId={}]: {}", 
+                            settings.getCourtCase().getId(), correlationId, e.getMessage(), e);
                 }
             }
             
-            log.info("Completed scheduled case monitoring check");
+            long totalDuration = System.currentTimeMillis() - startTime;
+            log.info("Completed scheduled case monitoring check [correlationId={}, duration={}ms, checked={}, changes={}, notifications={}, errors={}]", 
+                    correlationId, totalDuration, casesChecked, changesDetected, notificationsSent, errors);
+                    
         } catch (Exception e) {
-            log.error("Error in scheduled monitoring check: {}", e.getMessage(), e);
+            errors++;
+            long totalDuration = System.currentTimeMillis() - startTime;
+            log.error("Error in scheduled monitoring check [correlationId={}, duration={}ms]: {}", 
+                    correlationId, totalDuration, e.getMessage(), e);
+        } finally {
+            MDC.remove("correlationId");
         }
     }
+    
 
     @Override
     @Transactional
-    public void checkCaseForUpdates(Long caseId) throws PortalQueryException {
+    public boolean checkCaseForUpdates(Long caseId) throws PortalQueryException {
         // Fetch the case normally
         CourtCase courtCase = courtCaseRepository.findById(caseId)
                 .orElseThrow(() -> new IllegalArgumentException("Case not found with id " + caseId));
@@ -82,22 +125,31 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         Hibernate.initialize(courtCase.getParties());
         
         if (!courtCase.getMonitoringEnabled()) {
-            log.debug("Case {} monitoring is disabled, skipping check", caseId);
-            return;
+            log.debug("Case {} monitoring is disabled, skipping check [correlationId={}]", 
+                    caseId, MDC.get("correlationId"));
+            return false;
         }
         
         NotificationSettings settings = notificationSettingsRepository.findByCourtCaseId(caseId)
                 .orElseThrow(() -> new IllegalArgumentException("Notification settings not found for case " + caseId));
         
-        log.debug("Checking case {} ({}) for updates", caseId, courtCase.getCaseNumber());
+        log.debug("Checking case {} (caseNumber={}, courtName={}) for updates [correlationId={}]", 
+                caseId, courtCase.getCaseNumber(), courtCase.getCourtName(), MDC.get("correlationId"));
         
         // Fetch latest data from portal
+        long portalFetchStart = System.currentTimeMillis();
         CaseDetailsDto latestData = portalQueryService.fetchCaseDetails(courtCase.getCaseNumber(), courtCase.getCourtName());
+        long portalFetchDuration = System.currentTimeMillis() - portalFetchStart;
         
         if (latestData == null) {
-            log.warn("Failed to fetch latest data for case {}", caseId);
-            return;
+            log.warn("Failed to fetch latest data for case {} (caseNumber={}, courtName={}) [correlationId={}, portalFetchDuration={}ms]", 
+                    caseId, courtCase.getCaseNumber(), courtCase.getCourtName(), 
+                    MDC.get("correlationId"), portalFetchDuration);
+            return false;
         }
+        
+        log.debug("Portal data fetched for case {} in {}ms [correlationId={}]", 
+                caseId, portalFetchDuration, MDC.get("correlationId"));
         
         // Get all future hearing dates from existing case (only upcoming hearings)
         List<LocalDateTime> currentFutureHearingDates = getFutureHearingDates(courtCase.getHearings());
@@ -114,43 +166,72 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         boolean hasNewFutureHearing = hasNewFutureHearing(currentFutureHearingDates, newFutureHearingDates);
         
         // Also check if the next hearing date changed (moved earlier/later or cancelled)
-        boolean nextHearingDateChanged = !areDatesEqual(currentNextHearingDate, newNextHearingDate);
+        // Use tolerance-based comparison to handle precision differences (portal has minute precision, 
+        // existing dates might have nanosecond precision)
+        boolean nextHearingDateChanged = !areDatesEqualWithinTolerance(currentNextHearingDate, newNextHearingDate, 1);
         
         if (hasNewFutureHearing || nextHearingDateChanged) {
-            log.info("Hearing change detected for case {}: current next={}, new next={}, has new hearing={}", 
-                    caseId, currentNextHearingDate, newNextHearingDate, hasNewFutureHearing);
+            log.info("Hearing change detected for case {} (caseNumber={}): current next={}, new next={}, has new hearing={} [correlationId={}]", 
+                    caseId, courtCase.getCaseNumber(), currentNextHearingDate, newNextHearingDate, 
+                    hasNewFutureHearing, MDC.get("correlationId"));
             
             // Get all users monitoring this case
             List<UserCase> userCases = userCaseRepository.findByCourtCaseId(caseId);
+            int usersToNotify = 0;
+            int usersNotified = 0;
             
             for (UserCase userCase : userCases) {
                 // Only send if user has hearing notifications enabled
                 if (settings.getNotifyOnHearingChanges()) {
-                    notificationService.sendHearingDateNotification(
-                        userCase.getUser(), 
-                        courtCase, 
-                        newNextHearingDate, 
-                        currentNextHearingDate, 
-                        settings
-                    );
+                    usersToNotify++;
+                    try {
+                        notificationService.sendHearingDateNotification(
+                            userCase.getUser(), 
+                            courtCase, 
+                            newNextHearingDate, 
+                            currentNextHearingDate, 
+                            settings
+                        );
+                        usersNotified++;
+                    } catch (Exception e) {
+                        log.error("Failed to send notification to user {} for case {} [correlationId={}]: {}", 
+                                userCase.getUser().getEmail(), caseId, MDC.get("correlationId"), e.getMessage(), e);
+                    }
                 }
             }
             
+            log.info("Notified {}/{} users for case {} (caseNumber={}) [correlationId={}]", 
+                    usersNotified, usersToNotify, caseId, courtCase.getCaseNumber(), MDC.get("correlationId"));
+            
             // Update the case with latest data (including hearings)
             updateCaseWithLatestData(courtCase, latestData);
+            
+            // Update last checked time and schedule next check
+            settings.setLastCheckedAt(LocalDateTime.now());
+            settings.calculateNextCheckTime();
+            notificationSettingsRepository.save(settings);
+            
+            log.debug("Completed check for case {} (caseNumber={}), next check scheduled for {} [correlationId={}]", 
+                    caseId, courtCase.getCaseNumber(), settings.getNextCheckAt(), MDC.get("correlationId"));
+            
+            return true; // Change detected
         } else {
-            log.debug("No hearing change detected for case {}", caseId);
+            log.debug("No hearing change detected for case {} (caseNumber={}) [correlationId={}]", 
+                    caseId, courtCase.getCaseNumber(), MDC.get("correlationId"));
             // Still update basic fields even if hearing didn't change
             updateCaseBasicFields(courtCase, latestData);
             courtCaseRepository.save(courtCase); // Save after updating basic fields
+            
+            // Update last checked time and schedule next check
+            settings.setLastCheckedAt(LocalDateTime.now());
+            settings.calculateNextCheckTime();
+            notificationSettingsRepository.save(settings);
+            
+            log.debug("Completed check for case {} (caseNumber={}), next check scheduled for {} [correlationId={}]", 
+                    caseId, courtCase.getCaseNumber(), settings.getNextCheckAt(), MDC.get("correlationId"));
+            
+            return false; // No change detected
         }
-        
-        // Update last checked time and schedule next check
-        settings.setLastCheckedAt(LocalDateTime.now());
-        settings.calculateNextCheckTime();
-        notificationSettingsRepository.save(settings);
-        
-        log.debug("Completed check for case {}, next check scheduled for {}", caseId, settings.getNextCheckAt());
     }
 
     @Override
@@ -174,7 +255,8 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         
         notificationSettingsRepository.save(settings);
         
-        log.info("Started monitoring case {} with {} minute intervals", caseId, notificationIntervalMinutes);
+        log.info("Started monitoring case {} (caseNumber={}) with {} minute intervals [correlationId={}]", 
+                caseId, courtCase.getCaseNumber(), notificationIntervalMinutes, MDC.get("correlationId"));
     }
 
     @Override
@@ -187,7 +269,8 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         courtCase.setMonitoringEnabled(false);
         courtCaseRepository.save(courtCase);
         
-        log.info("Stopped monitoring case {}", caseId);
+        log.info("Stopped monitoring case {} (caseNumber={}) [correlationId={}]", 
+                caseId, courtCase.getCaseNumber(), MDC.get("correlationId"));
     }
 
     @Override
@@ -212,7 +295,8 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         
         notificationSettingsRepository.save(existingSettings);
         
-        log.info("Updated notification settings for case {}", caseId);
+        log.info("Updated notification settings for case {} (caseNumber={}) [correlationId={}]", 
+                caseId, existingSettings.getCourtCase().getCaseNumber(), MDC.get("correlationId"));
     }
 
     @Override
@@ -235,7 +319,8 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         settings.calculateNextCheckTime();
         notificationSettingsRepository.save(settings);
         
-        log.debug("Scheduled next check for case {} at {}", caseId, settings.getNextCheckAt());
+        log.debug("Scheduled next check for case {} (caseNumber={}) at {} [correlationId={}]", 
+                caseId, settings.getCourtCase().getCaseNumber(), settings.getNextCheckAt(), MDC.get("correlationId"));
     }
     
     /**
@@ -299,7 +384,8 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
                     .anyMatch(currentDate -> areDatesEqualWithinTolerance(currentDate, newDate, 1));
             
             if (!existsInCurrent) {
-                log.debug("New future hearing detected: {}", newDate);
+                log.debug("New future hearing detected: {} [correlationId={}]", 
+                        newDate, MDC.get("correlationId"));
                 return true; // Found a new hearing
             }
         }
@@ -346,7 +432,8 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
             String dateTimeStr = date + "T" + time;
             return LocalDateTime.parse(dateTimeStr, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"));
         } catch (Exception e) {
-            log.warn("Failed to parse hearing date: {} {}", date, time, e);
+            log.warn("Failed to parse hearing date: {} {} [correlationId={}]: {}", 
+                    date, time, MDC.get("correlationId"), e.getMessage());
             return null;
         }
     }
@@ -406,6 +493,7 @@ public class CaseMonitoringServiceImpl implements CaseMonitoringService {
         courtCase.setHearings(newHearings);
         
         courtCaseRepository.save(courtCase);
-        log.debug("Updated case {} with latest data including {} hearings", courtCase.getId(), newHearings.size());
+        log.debug("Updated case {} (caseNumber={}) with latest data including {} hearings [correlationId={}]", 
+                courtCase.getId(), courtCase.getCaseNumber(), newHearings.size(), MDC.get("correlationId"));
     }
 }

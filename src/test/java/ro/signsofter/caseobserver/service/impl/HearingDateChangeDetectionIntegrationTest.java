@@ -1,5 +1,7 @@
 package ro.signsofter.caseobserver.service.impl;
 
+import ch.qos.logback.classic.Level;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,6 +10,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
+import ro.signsofter.caseobserver.testutil.LogVerificationHelper;
 import ro.signsofter.caseobserver.entity.CourtCase;
 import ro.signsofter.caseobserver.entity.Hearing;
 import ro.signsofter.caseobserver.entity.NotificationSettings;
@@ -64,9 +68,13 @@ class HearingDateChangeDetectionIntegrationTest {
     private LocalDateTime now;
     private LocalDateTime tomorrow;
     private LocalDateTime nextWeek;
+    private LogVerificationHelper logVerification;
 
     @BeforeEach
     void setUp() {
+        // Setup log verification
+        logVerification = new LogVerificationHelper(CaseMonitoringServiceImpl.class);
+        MDC.put("correlationId", "test-correlation-id");
         now = LocalDateTime.now();
         tomorrow = now.plusDays(1);
         nextWeek = now.plusDays(7);
@@ -95,6 +103,12 @@ class HearingDateChangeDetectionIntegrationTest {
         testSettings.setSmsEnabled(false);
         testSettings.setNotifyOnHearingChanges(true);
     }
+    
+    @AfterEach
+    void tearDown() {
+        logVerification.cleanup();
+        MDC.clear();
+    }
 
     @Test
     @DisplayName("Should detect and notify when new future hearing is added")
@@ -112,9 +126,10 @@ class HearingDateChangeDetectionIntegrationTest {
         when(portalQueryService.fetchCaseDetails(anyString(), anyString())).thenReturn(portalData);
 
         // When
-        caseMonitoringService.checkCaseForUpdates(1L);
+        boolean changeDetected = caseMonitoringService.checkCaseForUpdates(1L);
 
         // Then: Should send notification about new hearing
+        assertTrue(changeDetected, "Change should be detected");
         ArgumentCaptor<LocalDateTime> nextDateCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
         ArgumentCaptor<LocalDateTime> previousDateCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
 
@@ -129,6 +144,18 @@ class HearingDateChangeDetectionIntegrationTest {
         assertNotNull(nextDateCaptor.getValue(), "Next hearing date should not be null");
         assertNull(previousDateCaptor.getValue(), "Previous hearing date should be null for new hearing");
         verify(courtCaseRepository).save(testCase);
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Checking case"), 
+                "Should log case check start");
+        assertTrue(logVerification.hasLog(Level.INFO, "Hearing change detected"), 
+                "Should log change detection");
+        assertTrue(logVerification.hasLog(Level.INFO, "Notified"), 
+                "Should log user notification count");
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Completed check"), 
+                "Should log case check completion");
+        assertTrue(logVerification.hasLogContaining("correlationId"), 
+                "Should include correlation ID in logs");
     }
 
     @Test

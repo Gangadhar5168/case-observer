@@ -10,7 +10,7 @@ public interface CaseMonitoringService {
     
     void checkAllMonitoredCases();
     
-    void checkCaseForUpdates(Long caseId) throws PortalQueryException;
+    boolean checkCaseForUpdates(Long caseId) throws PortalQueryException;
     
     void startMonitoringCase(Long caseId, Integer notificationIntervalMinutes);
     

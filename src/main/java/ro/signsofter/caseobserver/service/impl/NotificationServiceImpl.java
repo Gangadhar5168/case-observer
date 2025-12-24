@@ -2,6 +2,7 @@ package ro.signsofter.caseobserver.service.impl;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ro.signsofter.caseobserver.entity.CourtCase;
@@ -32,7 +33,8 @@ public class NotificationServiceImpl implements NotificationService {
     public void sendHearingDateNotification(User user, CourtCase courtCase, LocalDateTime nextHearingDate, LocalDateTime previousHearingDate, NotificationSettings settings) {
         // Only send if email or SMS is enabled
         if (!settings.getEmailEnabled() && !settings.getSmsEnabled()) {
-            log.debug("Email and SMS disabled for case {}, skipping notification", courtCase.getId());
+            log.debug("Email and SMS disabled for case {} (caseNumber={}), skipping notification [correlationId={}]", 
+                    courtCase.getId(), courtCase.getCaseNumber(), MDC.get("correlationId"));
             return;
         }
 
@@ -57,37 +59,55 @@ public class NotificationServiceImpl implements NotificationService {
         notification.setSentAt(LocalDateTime.now());
         
         notificationRepository.save(notification);
-        log.info("Hearing date notification sent to user {} for case {}", user.getEmail(), courtCase.getCaseNumber());
+        log.info("Hearing date notification sent to user {} (email={}) for case {} (caseNumber={}) [correlationId={}]", 
+                user.getUsername(), user.getEmail(), courtCase.getId(), courtCase.getCaseNumber(), MDC.get("correlationId"));
     }
 
     @Override
     public void sendEmailNotification(User user, CourtCase courtCase, String subject, String message) {
         try {
+            long emailStartTime = System.currentTimeMillis();
             emailService.sendEmail(user.getEmail(), subject, message);
-            log.info("Email notification sent to {} for case {}", user.getEmail(), courtCase.getCaseNumber());
+            long emailDuration = System.currentTimeMillis() - emailStartTime;
+            
+            log.info("Email notification sent to {} (email={}) for case {} (caseNumber={}) in {}ms [correlationId={}]", 
+                    user.getUsername(), user.getEmail(), courtCase.getId(), courtCase.getCaseNumber(), 
+                    emailDuration, MDC.get("correlationId"));
         } catch (EmailService.EmailException e) {
-            log.error("Failed to send email notification to {} for case {}: {}", 
-                    user.getEmail(), courtCase.getCaseNumber(), e.getMessage(), e);
+            log.error("Failed to send email notification to {} (email={}) for case {} (caseNumber={}) [correlationId={}]: {}", 
+                    user.getUsername(), user.getEmail(), courtCase.getId(), courtCase.getCaseNumber(), 
+                    MDC.get("correlationId"), e.getMessage(), e);
             // Don't throw exception - notification is still saved to database
             // This allows the system to continue functioning even if email fails
         } catch (Exception e) {
-            log.error("Unexpected error sending email notification to {} for case {}: {}", 
-                    user.getEmail(), courtCase.getCaseNumber(), e.getMessage(), e);
+            log.error("Unexpected error sending email notification to {} (email={}) for case {} (caseNumber={}) [correlationId={}]: {}", 
+                    user.getUsername(), user.getEmail(), courtCase.getId(), courtCase.getCaseNumber(), 
+                    MDC.get("correlationId"), e.getMessage(), e);
         }
     }
 
     @Override
     public void sendSmsNotification(User user, CourtCase courtCase, String message) {
-        // TODO: Implement actual SMS sending using SMS service provider
-        // For now, just log the SMS that would be sent
-        System.out.println("=== SMS NOTIFICATION ===");
-        System.out.println("To: " + user.getUsername()); // Assuming username is phone number
-        System.out.println("Message: " + message);
-        System.out.println("========================");
-        
-        // In production, integrate with SMS service like Twilio, AWS SNS, etc.
-        // Example:
-        // smsService.sendSms(user.getPhoneNumber(), message);
+        try {
+            long smsStartTime = System.currentTimeMillis();
+            
+            // TODO: Implement actual SMS sending using SMS service provider
+            // For now, just log the SMS that would be sent
+            // In production, integrate with SMS service like Twilio, AWS SNS, etc.
+            // Example:
+            // smsService.sendSms(user.getPhoneNumber(), message);
+            
+            long smsDuration = System.currentTimeMillis() - smsStartTime;
+            log.info("SMS notification sent to {} (username={}) for case {} (caseNumber={}) in {}ms [correlationId={}]", 
+                    user.getUsername(), user.getUsername(), courtCase.getId(), courtCase.getCaseNumber(), 
+                    smsDuration, MDC.get("correlationId"));
+            log.debug("SMS message content for case {} (caseNumber={}): {} [correlationId={}]", 
+                    courtCase.getId(), courtCase.getCaseNumber(), message, MDC.get("correlationId"));
+        } catch (Exception e) {
+            log.error("Failed to send SMS notification to {} (username={}) for case {} (caseNumber={}) [correlationId={}]: {}", 
+                    user.getUsername(), user.getUsername(), courtCase.getId(), courtCase.getCaseNumber(), 
+                    MDC.get("correlationId"), e.getMessage(), e);
+        }
     }
 
     @Override

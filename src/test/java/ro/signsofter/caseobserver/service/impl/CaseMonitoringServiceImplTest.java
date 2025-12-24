@@ -1,11 +1,15 @@
 package ro.signsofter.caseobserver.service.impl;
 
+import ch.qos.logback.classic.Level;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
+import ro.signsofter.caseobserver.testutil.LogVerificationHelper;
 import ro.signsofter.caseobserver.entity.CourtCase;
 import ro.signsofter.caseobserver.entity.NotificationSettings;
 import ro.signsofter.caseobserver.entity.User;
@@ -54,9 +58,14 @@ class CaseMonitoringServiceImplTest {
     private User testUser;
     private UserCase testUserCase;
     private CaseDetailsDto testCaseDetails;
+    private LogVerificationHelper logVerification;
 
     @BeforeEach
     void setUp() {
+        // Setup log verification
+        logVerification = new LogVerificationHelper(CaseMonitoringServiceImpl.class);
+        // Set correlation ID for tests
+        MDC.put("correlationId", "test-correlation-id");
         // Setup test case
         testCase = new CourtCase();
         testCase.setId(1L);
@@ -102,6 +111,12 @@ class CaseMonitoringServiceImplTest {
         testCaseDetails.setHearings(Collections.emptyList());
         testCaseDetails.setParties(Collections.emptyList());
     }
+    
+    @AfterEach
+    void tearDown() {
+        logVerification.cleanup();
+        MDC.clear();
+    }
 
     @Test
     void testStartMonitoringCase() {
@@ -118,6 +133,12 @@ class CaseMonitoringServiceImplTest {
         verify(courtCaseRepository).save(testCase);
         verify(notificationSettingsRepository).save(any(NotificationSettings.class));
         assertTrue(testCase.getMonitoringEnabled());
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.INFO, "Started monitoring case"), 
+                "Should log monitoring start");
+        assertTrue(logVerification.hasLogContaining("120"), 
+                "Should log notification interval");
     }
 
     @Test
@@ -132,6 +153,10 @@ class CaseMonitoringServiceImplTest {
         verify(courtCaseRepository).findById(1L);
         verify(courtCaseRepository).save(testCase);
         assertFalse(testCase.getMonitoringEnabled());
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.INFO, "Stopped monitoring case"), 
+                "Should log monitoring stop");
     }
 
     @Test
@@ -151,9 +176,10 @@ class CaseMonitoringServiceImplTest {
         when(portalQueryService.fetchCaseDetails(anyString(), anyString())).thenReturn(testCaseDetails);
 
         // When
-        caseMonitoringService.checkCaseForUpdates(1L);
+        boolean changeDetected = caseMonitoringService.checkCaseForUpdates(1L);
 
         // Then: Should send hearing date notification
+        assertTrue(changeDetected, "Change should be detected");
         verify(courtCaseRepository).findById(1L);
         verify(notificationSettingsRepository).findByCourtCaseId(1L);
         verify(notificationService).sendHearingDateNotification(
@@ -164,12 +190,29 @@ class CaseMonitoringServiceImplTest {
             eq(testSettings)
         );
         verify(notificationSettingsRepository).save(testSettings);
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Checking case"), 
+                "Should log case check start");
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Portal data fetched"), 
+                "Should log portal fetch completion");
+        assertTrue(logVerification.hasLog(Level.INFO, "Hearing change detected"), 
+                "Should log change detection");
+        assertTrue(logVerification.hasLog(Level.INFO, "Notified"), 
+                "Should log user notification count");
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Completed check"), 
+                "Should log case check completion");
+        assertTrue(logVerification.hasLogContaining("correlationId"), 
+                "Should include correlation ID in logs");
     }
 
     @Test
     void testCheckCaseForUpdates_NoHearingChanges() throws PortalQueryException {
         // Given: Case and portal have same future hearing (no change)
-        LocalDateTime tomorrow = LocalDateTime.now().plusDays(1);
+        // Normalize to minute precision to match portal format (portal only has minute precision)
+        LocalDateTime tomorrow = LocalDateTime.now().plusDays(1)
+                .withSecond(0)
+                .withNano(0);
         Hearing existingHearing = new Hearing();
         existingHearing.setHearingDate(tomorrow);
         testCase.setHearings(new java.util.ArrayList<>(Arrays.asList(existingHearing)));
@@ -184,13 +227,24 @@ class CaseMonitoringServiceImplTest {
         when(portalQueryService.fetchCaseDetails(anyString(), anyString())).thenReturn(testCaseDetails);
 
         // When
-        caseMonitoringService.checkCaseForUpdates(1L);
+        boolean changeDetected = caseMonitoringService.checkCaseForUpdates(1L);
 
         // Then: Should NOT send notification (no change detected)
+        assertFalse(changeDetected, "No change should be detected");
         verify(courtCaseRepository).findById(1L);
         verify(notificationSettingsRepository).findByCourtCaseId(1L);
         verify(notificationService, never()).sendHearingDateNotification(any(), any(), any(), any(), any());
         verify(notificationSettingsRepository).save(testSettings);
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Checking case"), 
+                "Should log case check start");
+        assertTrue(logVerification.hasLog(Level.DEBUG, "No hearing change detected"), 
+                "Should log no change detected");
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Completed check"), 
+                "Should log case check completion");
+        assertFalse(logVerification.hasLog(Level.INFO, "Hearing change detected"), 
+                "Should NOT log change detection");
     }
 
     @Test
@@ -200,13 +254,20 @@ class CaseMonitoringServiceImplTest {
         when(courtCaseRepository.findById(1L)).thenReturn(Optional.of(testCase));
 
         // When
-        caseMonitoringService.checkCaseForUpdates(1L);
+        boolean changeDetected = caseMonitoringService.checkCaseForUpdates(1L);
 
         // Then
+        assertFalse(changeDetected, "No change when monitoring disabled");
         verify(courtCaseRepository).findById(1L);
         verify(notificationSettingsRepository, never()).findByCourtCaseId(any());
         verify(portalQueryService, never()).fetchCaseDetails(anyString(), anyString());
         verify(notificationService, never()).sendHearingDateNotification(any(), any(), any(), any(), any());
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.DEBUG, "monitoring is disabled"), 
+                "Should log that monitoring is disabled");
+        assertFalse(logVerification.hasLog(Level.INFO, "Hearing change detected"), 
+                "Should NOT log change detection when disabled");
     }
 
     @Test

@@ -1,5 +1,7 @@
 package ro.signsofter.caseobserver.service.impl;
 
+import ch.qos.logback.classic.Level;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,6 +10,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
+import ro.signsofter.caseobserver.testutil.LogVerificationHelper;
 import ro.signsofter.caseobserver.entity.CourtCase;
 import ro.signsofter.caseobserver.entity.Notification;
 import ro.signsofter.caseobserver.entity.NotificationSettings;
@@ -42,9 +46,13 @@ class NotificationServiceImplTest {
     private User testUser;
     private CourtCase testCase;
     private NotificationSettings testSettings;
+    private LogVerificationHelper logVerification;
 
     @BeforeEach
     void setUp() {
+        // Setup log verification
+        logVerification = new LogVerificationHelper(NotificationServiceImpl.class);
+        MDC.put("correlationId", "test-correlation-id");
         testUser = new User();
         testUser.setId(1L);
         testUser.setUsername("lawyer1");
@@ -62,6 +70,12 @@ class NotificationServiceImplTest {
         testSettings.setEmailEnabled(true);
         testSettings.setSmsEnabled(false);
         testSettings.setNotifyOnHearingChanges(true);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        logVerification.cleanup();
+        MDC.clear();
     }
 
     @Test
@@ -83,6 +97,18 @@ class NotificationServiceImplTest {
             anyString()  // message
         );
         verify(notificationRepository).save(any(Notification.class));
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.INFO, "Email notification sent"), 
+                "Should log email notification sent");
+        assertTrue(logVerification.hasLog(Level.INFO, "Hearing date notification sent"), 
+                "Should log hearing date notification sent");
+        assertTrue(logVerification.hasLogContaining(testUser.getEmail()), 
+                "Should log user email");
+        assertTrue(logVerification.hasLogContaining(testCase.getCaseNumber()), 
+                "Should log case number");
+        assertTrue(logVerification.hasLogContaining("correlationId"), 
+                "Should include correlation ID");
     }
 
     @Test
@@ -101,6 +127,12 @@ class NotificationServiceImplTest {
         // Then
         verify(emailService, never()).sendEmail(anyString(), anyString(), anyString());
         verify(notificationRepository, never()).save(any(Notification.class));
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.DEBUG, "Email and SMS disabled"), 
+                "Should log that notifications are disabled");
+        assertFalse(logVerification.hasLog(Level.INFO, "Email notification sent"), 
+                "Should NOT log email sent when disabled");
     }
 
     @Test
@@ -266,6 +298,14 @@ class NotificationServiceImplTest {
 
         // Then - notification should still be saved even if email fails
         verify(notificationRepository).save(any(Notification.class));
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.ERROR, "Failed to send email notification"), 
+                "Should log email failure");
+        assertTrue(logVerification.hasLogContaining("SMTP error"), 
+                "Should log error message");
+        assertTrue(logVerification.hasLogContaining(testUser.getEmail()), 
+                "Should log user email in error");
     }
 
     @Test
