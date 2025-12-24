@@ -10,4 +10,9 @@ import java.util.List;
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
     List<Notification> findByUserIdOrderBySentAtDesc(Long userId);
     List<Notification> findByCourtCaseIdOrderBySentAtDesc(Long courtCaseId);
+    
+    // Query methods for filtering by read status
+    List<Notification> findByUserIdAndReadAtIsNullOrderBySentAtDesc(Long userId);
+    List<Notification> findByUserIdAndReadAtIsNotNullOrderBySentAtDesc(Long userId);
+    long countByUserIdAndReadAtIsNull(Long userId);
 }

@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { notificationsApi, type Notification } from '../../../lib/api/notifications';
+import { useNotifications } from '../../../lib/hooks/useNotifications';
 import NotificationCard from './NotificationCard';
 import Button from '../common/Button';
 
@@ -10,52 +9,20 @@ interface NotificationListProps {
 }
 
 export default function NotificationList({ caseId }: NotificationListProps) {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    loadNotifications();
-  }, [caseId]);
-
-  const loadNotifications = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = caseId
-        ? await notificationsApi.getCaseNotifications(caseId)
-        : await notificationsApi.getNotifications();
-      setNotifications(data);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load notifications');
-      console.error('Error loading notifications:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleMarkAsRead = async (id: number) => {
-    try {
-      await notificationsApi.markAsRead(id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-      );
-    } catch (err: any) {
-      console.error('Error marking notification as read:', err);
-      alert('Failed to mark notification as read');
-    }
-  };
-
-  const handleMarkAllAsRead = async () => {
-    const unreadNotifications = notifications.filter((n) => !n.read);
-    try {
-      await Promise.all(unreadNotifications.map((n) => notificationsApi.markAsRead(n.id)));
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    } catch (err: any) {
-      console.error('Error marking all as read:', err);
-      alert('Failed to mark all notifications as read');
-    }
-  };
+  const {
+    notifications,
+    loading,
+    error,
+    unreadCount,
+    isRefreshing,
+    refresh,
+    markAsRead,
+    markAllAsRead,
+  } = useNotifications({
+    caseId,
+    autoRefreshInterval: 30000,
+    refreshOnFocus: true,
+  });
 
   if (loading) {
     return (
@@ -91,14 +58,12 @@ export default function NotificationList({ caseId }: NotificationListProps) {
     return (
       <div className="bg-red-50 border border-red-200 rounded-lg p-6 text-center">
         <p className="text-red-800 mb-4">{error}</p>
-        <Button onClick={loadNotifications} variant="primary" size="sm">
+        <Button onClick={() => refresh()} variant="primary" size="sm">
           Try Again
         </Button>
       </div>
     );
   }
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
 
   if (notifications.length === 0) {
     return (
@@ -124,25 +89,77 @@ export default function NotificationList({ caseId }: NotificationListProps) {
     );
   }
 
+  // Unread count is already calculated by hook (case-specific if caseId provided)
+  const displayUnreadCount = unreadCount;
+
   return (
     <div className="space-y-4">
-      {unreadCount > 0 && (
-        <div className="flex items-center justify-between mb-4">
-          <p className="text-sm text-gray-600">
-            {unreadCount} unread notification{unreadCount !== 1 ? 's' : ''}
-          </p>
-          <Button onClick={handleMarkAllAsRead} variant="outline" size="sm">
-            Mark all as read
-          </Button>
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2">
+          {displayUnreadCount > 0 ? (
+            <p className="text-sm text-gray-600">
+              {displayUnreadCount} unread notification{displayUnreadCount !== 1 ? 's' : ''}
+            </p>
+          ) : (
+            <p className="text-sm text-gray-600">All notifications read</p>
+          )}
+          {isRefreshing && (
+            <svg
+              className="w-4 h-4 text-blue-600 animate-spin"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
+          )}
         </div>
-      )}
+        <div className="flex gap-2">
+          <button
+            onClick={() => refresh()}
+            disabled={isRefreshing}
+            className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+            title="Refresh notifications"
+          >
+            <svg
+              className={`w-4 h-4 inline-block mr-1 ${isRefreshing ? 'animate-spin' : ''}`}
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
+            Refresh
+          </button>
+          {displayUnreadCount > 0 && (
+            <Button
+              onClick={() => markAllAsRead().catch(() => {})}
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+            >
+              Mark all as read
+            </Button>
+          )}
+        </div>
+      </div>
 
       <div className="space-y-3">
         {notifications.map((notification) => (
           <NotificationCard
             key={notification.id}
             notification={notification}
-            onMarkAsRead={handleMarkAsRead}
+            onMarkAsRead={(id) => markAsRead(id).catch(() => {})}
           />
         ))}
       </div>

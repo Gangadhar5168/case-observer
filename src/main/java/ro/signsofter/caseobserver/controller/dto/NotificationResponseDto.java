@@ -11,4 +11,6 @@ public class NotificationResponseDto {
     private LocalDateTime sentAt;
     private String caseNumber;
     private Long caseId;
+    private Boolean read;
+    private LocalDateTime readAt;
 }

@@ -1,33 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { notificationsApi } from '../../../lib/api/notifications';
+import { useNotifications } from '../../../lib/hooks/useNotifications';
 
 export default function NotificationBell() {
   const router = useRouter();
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    loadUnreadCount();
-    // Refresh count every 30 seconds
-    const interval = setInterval(loadUnreadCount, 30000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const loadUnreadCount = async () => {
-    try {
-      const notifications = await notificationsApi.getNotifications();
-      const unread = notifications.filter((n) => !n.read).length;
-      setUnreadCount(unread);
-    } catch (error) {
-      console.error('Error loading notification count:', error);
-      // Don't show error to user, just silently fail
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { unreadCount, loading } = useNotifications({
+    autoRefreshInterval: 30000,
+    refreshOnFocus: true,
+  });
 
   const handleClick = () => {
     router.push('/notifications');

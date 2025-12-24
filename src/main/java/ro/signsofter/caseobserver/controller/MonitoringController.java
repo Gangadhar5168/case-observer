@@ -133,6 +133,17 @@ public class MonitoringController {
         }
     }
 
+    @PostMapping("/notifications/{notificationId}/unread")
+    public ResponseEntity<ApiResponse<String>> markNotificationAsUnread(@PathVariable Long notificationId) {
+        try {
+            notificationService.markNotificationAsUnread(notificationId);
+            return ResponseEntity.ok(new ApiResponse<>("SUCCESS", "Notification marked as unread", null));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest()
+                    .body(new ApiResponse<>("ERROR", e.getMessage(), null));
+        }
+    }
+
     @PostMapping("/cases/{caseId}/check-now")
     public ResponseEntity<ApiResponse<String>> checkCaseNow(@PathVariable Long caseId) {
         try {
@@ -151,6 +162,8 @@ public class MonitoringController {
         dto.setSentAt(notification.getSentAt());
         dto.setCaseNumber(notification.getCourtCase().getCaseNumber());
         dto.setCaseId(notification.getCourtCase().getId());
+        dto.setRead(notification.getReadAt() != null);
+        dto.setReadAt(notification.getReadAt());
         return dto;
     }
 }

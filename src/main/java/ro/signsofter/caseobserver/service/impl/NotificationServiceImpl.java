@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import ro.signsofter.caseobserver.entity.CourtCase;
 import ro.signsofter.caseobserver.entity.Notification;
@@ -28,6 +29,9 @@ public class NotificationServiceImpl implements NotificationService {
     
     @Autowired
     private EmailService emailService;
+    
+    @Value("${app.frontend.url:http://localhost:3000}")
+    private String frontendBaseUrl;
 
     @Override
     public void sendHearingDateNotification(User user, CourtCase courtCase, LocalDateTime nextHearingDate, LocalDateTime previousHearingDate, NotificationSettings settings) {
@@ -125,8 +129,31 @@ public class NotificationServiceImpl implements NotificationService {
         Optional<Notification> notificationOpt = notificationRepository.findById(notificationId);
         if (notificationOpt.isPresent()) {
             Notification notification = notificationOpt.get();
-            // Add a readAt field to Notification entity if needed
+            if (notification.getReadAt() == null) {
+                notification.setReadAt(LocalDateTime.now());
+                notificationRepository.save(notification);
+                log.info("Notification {} marked as read [correlationId={}]", 
+                        notificationId, MDC.get("correlationId"));
+            } else {
+                log.debug("Notification {} already marked as read at {} [correlationId={}]", 
+                        notificationId, notification.getReadAt(), MDC.get("correlationId"));
+            }
+        } else {
+            throw new IllegalArgumentException("Notification not found: " + notificationId);
+        }
+    }
+
+    @Override
+    public void markNotificationAsUnread(Long notificationId) {
+        Optional<Notification> notificationOpt = notificationRepository.findById(notificationId);
+        if (notificationOpt.isPresent()) {
+            Notification notification = notificationOpt.get();
+            notification.setReadAt(null);
             notificationRepository.save(notification);
+            log.info("Notification {} marked as unread [correlationId={}]", 
+                    notificationId, MDC.get("correlationId"));
+        } else {
+            throw new IllegalArgumentException("Notification not found: " + notificationId);
         }
     }
 
@@ -163,7 +190,12 @@ public class NotificationServiceImpl implements NotificationService {
         }
         
         message.append("\n");
-        message.append("View full case details: [Your App URL]/cases/").append(courtCase.getId()).append("\n");
+        message.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+        String caseUrl = frontendBaseUrl + "/cases/" + courtCase.getId();
+        message.append("📎 View Case Details: ").append(caseUrl).append("\n");
+        message.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+        message.append("\n");
+        message.append("Click the link above to open the case directly in the application.\n");
         message.append("\n");
         message.append("This is an automated notification. Please do not reply to this email.");
         

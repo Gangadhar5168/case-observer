@@ -63,6 +63,18 @@ export const notificationsApi = {
   },
 
   /**
+   * Mark a notification as unread
+   */
+  async markAsUnread(notificationId: number): Promise<void> {
+    const response = await apiClient.post<ApiResponse<string>>(
+      `/api/monitoring/notifications/${notificationId}/unread`
+    );
+    if (response.result !== 'SUCCESS') {
+      throw new Error(response.message || 'Failed to mark notification as unread');
+    }
+  },
+
+  /**
    * Get notification settings for a case
    * Note: If endpoint doesn't exist, returns default settings
    */

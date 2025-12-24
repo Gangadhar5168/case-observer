@@ -258,6 +258,11 @@ class NotificationServiceImplTest {
         if (testCase.getImposedName() != null) {
             assertTrue(message.contains(testCase.getImposedName()));
         }
+        // Verify case URL is included
+        assertTrue(message.contains("/cases/" + testCase.getId()), 
+                "Email should contain case URL");
+        assertTrue(message.contains("View Case Details"), 
+                "Email should contain 'View Case Details' text");
     }
 
     @Test
@@ -344,6 +349,7 @@ class NotificationServiceImplTest {
         // Given
         Notification notification = new Notification();
         notification.setId(1L);
+        notification.setReadAt(null); // Initially unread
         when(notificationRepository.findById(1L)).thenReturn(Optional.of(notification));
 
         // When
@@ -352,6 +358,110 @@ class NotificationServiceImplTest {
         // Then
         verify(notificationRepository).findById(1L);
         verify(notificationRepository).save(notification);
+        assertNotNull(notification.getReadAt(), "readAt should be set");
+        assertTrue(notification.isRead(), "Notification should be marked as read");
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.INFO, "Notification 1 marked as read"), 
+                "Should log notification marked as read");
+    }
+
+    @Test
+    @DisplayName("Should not update readAt if notification already read")
+    void markNotificationAsRead_AlreadyRead_DoesNotUpdate() {
+        // Given
+        LocalDateTime existingReadAt = LocalDateTime.now().minusHours(1);
+        Notification notification = new Notification();
+        notification.setId(1L);
+        notification.setReadAt(existingReadAt); // Already read
+        when(notificationRepository.findById(1L)).thenReturn(Optional.of(notification));
+
+        // When
+        notificationService.markNotificationAsRead(1L);
+
+        // Then
+        verify(notificationRepository).findById(1L);
+        verify(notificationRepository, never()).save(notification); // Should not save if already read
+        assertEquals(existingReadAt, notification.getReadAt(), "readAt should not change");
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.DEBUG, "already marked as read"), 
+                "Should log that notification is already read");
+    }
+
+    @Test
+    @DisplayName("Should throw exception when notification not found for read")
+    void markNotificationAsRead_NotificationNotFound_ThrowsException() {
+        // Given
+        when(notificationRepository.findById(1L)).thenReturn(Optional.empty());
+
+        // When & Then
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, 
+                () -> notificationService.markNotificationAsRead(1L));
+        
+        assertEquals("Notification not found: 1", exception.getMessage());
+        verify(notificationRepository).findById(1L);
+        verify(notificationRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Should mark notification as unread")
+    void markNotificationAsUnread_UpdatesNotification() {
+        // Given
+        Notification notification = new Notification();
+        notification.setId(1L);
+        notification.setReadAt(LocalDateTime.now()); // Initially read
+        when(notificationRepository.findById(1L)).thenReturn(Optional.of(notification));
+
+        // When
+        notificationService.markNotificationAsUnread(1L);
+
+        // Then
+        verify(notificationRepository).findById(1L);
+        verify(notificationRepository).save(notification);
+        assertNull(notification.getReadAt(), "readAt should be set to null");
+        assertFalse(notification.isRead(), "Notification should be marked as unread");
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.INFO, "Notification 1 marked as unread"), 
+                "Should log notification marked as unread");
+    }
+
+    @Test
+    @DisplayName("Should mark unread notification as unread (idempotent)")
+    void markNotificationAsUnread_AlreadyUnread_StillSaves() {
+        // Given
+        Notification notification = new Notification();
+        notification.setId(1L);
+        notification.setReadAt(null); // Already unread
+        when(notificationRepository.findById(1L)).thenReturn(Optional.of(notification));
+
+        // When
+        notificationService.markNotificationAsUnread(1L);
+
+        // Then
+        verify(notificationRepository).findById(1L);
+        verify(notificationRepository).save(notification); // Should still save (idempotent)
+        assertNull(notification.getReadAt(), "readAt should remain null");
+        
+        // Verify logs
+        assertTrue(logVerification.hasLog(Level.INFO, "Notification 1 marked as unread"), 
+                "Should log notification marked as unread");
+    }
+
+    @Test
+    @DisplayName("Should throw exception when notification not found for unread")
+    void markNotificationAsUnread_NotificationNotFound_ThrowsException() {
+        // Given
+        when(notificationRepository.findById(1L)).thenReturn(Optional.empty());
+
+        // When & Then
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, 
+                () -> notificationService.markNotificationAsUnread(1L));
+        
+        assertEquals("Notification not found: 1", exception.getMessage());
+        verify(notificationRepository).findById(1L);
+        verify(notificationRepository, never()).save(any());
     }
 }
 

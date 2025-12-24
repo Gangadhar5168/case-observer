@@ -29,4 +29,15 @@ public class Notification {
     @Column(name = "sent_at", nullable = false)
     @CreationTimestamp
     private LocalDateTime sentAt;
+
+    @Column(name = "read_at")
+    private LocalDateTime readAt;
+
+    /**
+     * Helper method to check if notification has been read.
+     * @return true if readAt is not null, false otherwise
+     */
+    public boolean isRead() {
+        return readAt != null;
+    }
 }

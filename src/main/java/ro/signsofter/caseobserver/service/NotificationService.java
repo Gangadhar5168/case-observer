@@ -30,4 +30,6 @@ public interface NotificationService {
     List<Notification> getNotificationsForCase(Long caseId);
     
     void markNotificationAsRead(Long notificationId);
+    
+    void markNotificationAsUnread(Long notificationId);
 }
