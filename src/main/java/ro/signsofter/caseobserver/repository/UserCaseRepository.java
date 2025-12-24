@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import ro.signsofter.caseobserver.entity.UserCase;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface UserCaseRepository extends JpaRepository<UserCase, UserCase.UserCaseId> {
@@ -30,5 +31,8 @@ public interface UserCaseRepository extends JpaRepository<UserCase, UserCase.Use
             @Param("courtName") String courtName,
             @Param("sortBy") String sortBy
     );
+
+    @Query("SELECT uc FROM UserCase uc WHERE uc.user.username = :username AND uc.courtCase.id = :caseId")
+    Optional<UserCase> findByUserUsernameAndCaseId(@Param("username") String username, @Param("caseId") Long caseId);
 }
 

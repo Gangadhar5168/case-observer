@@ -1,9 +1,9 @@
 package ro.signsofter.caseobserver.service;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ro.signsofter.caseobserver.controller.dto.CreateCaseRequestDto;
 import ro.signsofter.caseobserver.entity.*;
+import ro.signsofter.caseobserver.exception.CaseAlreadyExistsException;
 import ro.signsofter.caseobserver.exception.portal.PortalQueryException;
 import ro.signsofter.caseobserver.external.PortalQueryService;
 import ro.signsofter.caseobserver.external.dto.caseResponse.CaseDetailsDto;
@@ -104,9 +104,11 @@ public class CourtCaseService {
     }
 
     public CourtCase createCase(CreateCaseRequestDto request) throws PortalQueryException {
-        // 1. Avoid duplicates
-        if (courtCaseRepository.existsByCaseNumber(request.getCaseNumber())) {
-            throw new IllegalArgumentException("Case with ID " + request.getCaseNumber() + " already exists");
+        // 1. Check if case already exists
+        Optional<CourtCase> existingCaseOpt = courtCaseRepository.findByCaseNumber(request.getCaseNumber());
+        if (existingCaseOpt.isPresent()) {
+            // Case exists, return it (controller will check if user already has it)
+            return existingCaseOpt.get();
         }
 
         // 2. Fetch from SOAP
@@ -162,6 +164,11 @@ public class CourtCaseService {
     }
 
     public void saveUserCase(String username, CourtCase courtCase) {
+        // Check if user already has this case
+        if (userCaseRepository.findByUserUsernameAndCaseId(username, courtCase.getId()).isPresent()) {
+            throw new CaseAlreadyExistsException("Case " + courtCase.getCaseNumber() + " already exists in your list");
+        }
+        
         User user = this.userRepository.findByUsername(username).orElseThrow();
         System.out.println("EMMAIL " + user.getEmail());
         UserCase userCase = new UserCase();
@@ -169,6 +176,18 @@ public class CourtCaseService {
         userCase.setCourtCase(courtCase);
 
         userCaseRepository.save(userCase);
+    }
+
+    public void removeCaseFromUser(String username, Long caseId) {
+        // Find the UserCase link for this user and case
+        UserCase userCase = userCaseRepository.findByUserUsernameAndCaseId(username, caseId)
+                .orElseThrow(() -> new IllegalArgumentException("Case not found in user's list"));
+        
+        // Delete only the UserCase link (not the case itself)
+        userCaseRepository.delete(userCase);
+        
+        // Note: The case itself remains in the database even if no users have it
+        // This allows other users to still access it if they had it, or it can be re-added later
     }
 
     private LocalDateTime parseDate(String rawDate, String rawTime) {

@@ -60,10 +60,11 @@ public class CourtCaseController {
 
     @PostMapping
     public ResponseEntity<CourtCaseResponseDto> createCase(@Valid @RequestBody CreateCaseRequestDto request) throws PortalQueryException {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String username = auth.getName(); // Use authenticated user, ignore request.getUser()
+        
         CourtCase createdCase = courtCaseService.createCase(request);
-        if (request.getUser() != null) {
-            courtCaseService.saveUserCase(request.getUser(), createdCase);
-        }
+        courtCaseService.saveUserCase(username, createdCase); // Always use authenticated user
         return ResponseEntity.ok(CourtCaseMapper.toDto(createdCase));
     }
 
@@ -102,5 +103,15 @@ public class CourtCaseController {
                                                         @RequestParam(required = false) String customName) {
         CourtCase updatedCase = courtCaseService.updateNotificationSettings(id, notificationIntervalMinutes, customName);
         return ResponseEntity.ok(CourtCaseMapper.toDto(updatedCase));
+    }
+
+    // 6. Remove case from user's list (does not delete the case itself)
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> removeCaseFromUser(@PathVariable Long id) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String username = auth.getName();
+        
+        courtCaseService.removeCaseFromUser(username, id);
+        return ResponseEntity.noContent().build();
     }
 }

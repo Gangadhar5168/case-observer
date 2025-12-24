@@ -10,5 +10,4 @@ public class CreateCaseRequestDto {
     @NotBlank(message = "Case institution is required")
     private String institution;
     private String caseName;
-    private String user;
 }

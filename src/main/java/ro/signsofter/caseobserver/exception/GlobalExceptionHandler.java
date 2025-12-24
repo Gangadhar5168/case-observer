@@ -50,4 +50,22 @@ public class GlobalExceptionHandler {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("message", errorMessage != null ? errorMessage : "Current password is incorrect"));
     }
+    
+    @ExceptionHandler(CaseAlreadyExistsException.class)
+    public ResponseEntity<Map<String, String>> handleCaseAlreadyExistsException(CaseAlreadyExistsException ex) {
+        String errorMessage = ex.getMessage();
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("message", errorMessage != null ? errorMessage : "Case already exists"));
+    }
+    
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, String>> handleIllegalArgumentException(IllegalArgumentException ex) {
+        String errorMessage = ex.getMessage();
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("message", errorMessage != null ? errorMessage : "Invalid request"));
+    }
 }
