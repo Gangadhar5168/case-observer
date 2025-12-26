@@ -7,65 +7,105 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import ro.signsofter.caseobserver.exception.portal.PortalQueryException;
+import lombok.extern.slf4j.Slf4j;
 
-import java.util.Map;
 
+
+@Slf4j
 @ControllerAdvice
 public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, String>> handleValidationExceptions(MethodArgumentNotValidException ex) {
-        // Prioritize @Size errors over @Pattern errors for better UX (length check before pattern check)
+    public ResponseEntity<ErrorResponse> handleValidationExceptions(MethodArgumentNotValidException ex) {
+
+        // Log full validation details for debugging
+        log.warn("Validation error: {}", ex.getBindingResult().getAllErrors());
+
+        // Prioritize @Size errors over @Pattern errors for better UX
         String errorMessage = ex.getBindingResult().getAllErrors().stream()
-                .filter(error -> error.getDefaultMessage() != null && 
+                .filter(error -> error.getDefaultMessage() != null &&
                         error.getDefaultMessage().contains("must be at least"))
                 .findFirst()
                 .map(error -> error.getDefaultMessage())
-                .orElseGet(() -> {
-                    // If no @Size error found, return the first error
-                    return ex.getBindingResult().getAllErrors().isEmpty() 
-                            ? "Validation failed" 
-                            : ex.getBindingResult().getAllErrors().get(0).getDefaultMessage();
-                });
-        
+                .orElseGet(() ->
+                        ex.getBindingResult().getAllErrors().isEmpty()
+                        ? "Invalid input provided"
+                        : ex.getBindingResult().getAllErrors().get(0).getDefaultMessage()
+                );
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("message", errorMessage != null ? errorMessage : "Validation failed"));
-    }
-    
+                .body(new ErrorResponse("Validation failed", errorMessage));
+        }
+
     @ExceptionHandler(PortalQueryException.class)
-    public ResponseEntity<Map<String, String>> handlePortalQueryException(PortalQueryException ex) {
-        String errorMessage = ex.getMessage();
+    public ResponseEntity<ErrorResponse> handlePortalQueryException(PortalQueryException ex) {
+
+        log.error("Portal query error", ex);
+
+        String userMessage = "Unable to fetch case data from court portal. Please try again later.";
+                if (ex.getMessage() != null && ex.getMessage().toLowerCase().contains("not found")) {
+                userMessage = "Case not found in court portal. Please verify the case details.";
+                }
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("message", errorMessage != null ? errorMessage : "Portal query failed"));
-    }
+                .body(new ErrorResponse("Case fetch failed", userMessage));
+        }
     
     @ExceptionHandler(IncorrectPasswordException.class)
-    public ResponseEntity<Map<String, String>> handleIncorrectPasswordException(IncorrectPasswordException ex) {
-        String errorMessage = ex.getMessage();
+    public ResponseEntity<ErrorResponse> handleIncorrectPasswordException(IncorrectPasswordException ex) {
+
+        log.warn("Incorrect password attempt: {}", ex.getMessage());
+
+        String userMessage = ex.getMessage() != null
+                ? ex.getMessage()
+                : "Current password is incorrect";
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("message", errorMessage != null ? errorMessage : "Current password is incorrect"));
-    }
-    
+                .body(new ErrorResponse("Authentication failed", userMessage));
+        }
+
     @ExceptionHandler(CaseAlreadyExistsException.class)
-    public ResponseEntity<Map<String, String>> handleCaseAlreadyExistsException(CaseAlreadyExistsException ex) {
-        String errorMessage = ex.getMessage();
+    public ResponseEntity<ErrorResponse> handleCaseAlreadyExistsException(CaseAlreadyExistsException ex) {
+
+        log.warn("Case already exists: {}", ex.getMessage());
+
+        String userMessage = ex.getMessage() != null
+                ? ex.getMessage()
+                : "Case already exists";
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("message", errorMessage != null ? errorMessage : "Case already exists"));
-    }
-    
+                .body(new ErrorResponse("Conflict", userMessage));
+        }
+        
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, String>> handleIllegalArgumentException(IllegalArgumentException ex) {
-        String errorMessage = ex.getMessage();
+    public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException ex) {
+
+        log.warn("Invalid argument: {}", ex.getMessage());
+
+        String userMessage = ex.getMessage() != null
+                ? ex.getMessage()
+                : "Invalid request";
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("message", errorMessage != null ? errorMessage : "Invalid request"));
-    }
+                .body(new ErrorResponse("Invalid request", userMessage));
+        }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> handleGenericException(Exception ex) {
+
+        log.error("Unhandled exception occurred", ex);
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ErrorResponse(
+                    "Internal server error",
+                    "An unexpected error occurred. Please try again later."
+                ));
+        }
+
+
 }
